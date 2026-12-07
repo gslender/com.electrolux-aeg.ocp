@@ -73,9 +73,7 @@ class DishwasherDevice extends SharedDevice {
     const props = this.getReportedProps(state);
     
     try {
-      const normalizedState = String(props.applianceState || '').toUpperCase();
-      const isOn = normalizedState !== '' && !['IDLE', 'OFF', 'END_OF_CYCLE'].includes(normalizedState);
-      await this.safeUpdateCapabilityValue("onoff", isOn);
+      await this.safeUpdateCapabilityValue("onoff", this.isApplianceOn(props.applianceState));
       await this.safeUpdateCapabilityValue("measure_doorState", this.translateUnderscore(props.doorState));
       await this.safeUpdateCapabilityValue("measure_connectionState", this.translateUnderscore(state.connectionState));          
       await this.safeUpdateCapabilityValue("measure_remoteControl", this.translateUnderscore(props.remoteControl)); 

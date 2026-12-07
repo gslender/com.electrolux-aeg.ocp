@@ -229,5 +229,8 @@
   },
   "2.0.5": {
     "en": "Added nested oven and remote control not enabled reporting"
+  },
+  "2.0.6": {
+    "en": "Fix for oven power and on/off "
   }
 }

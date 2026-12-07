@@ -24,16 +24,24 @@ class OvenDevice extends SharedDevice {
     try {
       if (valueObj.onoff !== undefined) {
         const isOn = valueObj.onoff === true || valueObj.onoff === 'true';
-        const command = isOn ? 'START' : 'STOPRESET';
-        this.assertCommandSupported('executeCommand', command);
-        await this.sendCommand({ executeCommand: command });
+        if (isOn) {
+          this.assertCommandSupported('executeCommand', 'START');
+          await this.sendCommand({ executeCommand: 'START' });
+        } else {
+          // Picks whichever stop command the oven currently allows (OFF or STOPRESET), and does nothing when already off
+          await this.setApplianceOnOff(false);
+        }
       }
 
       // Update oven_execute_command
       if (valueObj.oven_execute_command !== undefined) {
         this.log("oven_execute_command: " + valueObj.oven_execute_command);
-        this.assertCommandSupported('executeCommand', valueObj.oven_execute_command);
-        await this.sendCommand({ executeCommand: valueObj.oven_execute_command });
+        if (valueObj.oven_execute_command === 'STOPRESET') {
+          await this.stopOven();
+        } else {
+          this.assertCommandSupported('executeCommand', valueObj.oven_execute_command);
+          await this.sendCommand({ executeCommand: valueObj.oven_execute_command });
+        }
       }
 
       const commandMapping: { [x: string]: string } = {
@@ -62,6 +70,23 @@ class OvenDevice extends SharedDevice {
     }
   }
 
+  // An idle oven rejects STOPRESET and has nothing to stop. A finished cycle can still be reset.
+  private async stopOven() {
+    const reported = await this.getCurrentReportedProps();
+    const state = reported?.applianceState;
+    if (state && !this.isApplianceOn(state) && !this.compareCaseInsensitiveString(state, 'END_OF_CYCLE')) {
+      this.log(`nothing to stop (${state})`);
+      return;
+    }
+    await this.executeApplianceCommand('STOPRESET', reported);
+  }
+
+  // An oven waiting for a program (READY_TO_START) is not heating, so it is not counted as on
+  protected isApplianceOn(applianceState: any): boolean {
+    const state = `${applianceState ?? ''}`.toUpperCase();
+    return state !== '' && !['IDLE', 'OFF', 'END_OF_CYCLE', 'READY_TO_START'].includes(state);
+  }
+
   async updateCapabilityValues(state: any) {
     if (!state.properties || !state.properties.reported) {
       this.log("Device data is missing or incomplete");
@@ -71,9 +96,7 @@ class OvenDevice extends SharedDevice {
     const props = this.getOvenProps(this.getReportedProps(state));
 
     try {
-      const normalizedState = String(props.applianceState || '').toUpperCase();
-      const isOn = normalizedState !== '' && !['IDLE', 'OFF', 'END_OF_CYCLE'].includes(normalizedState);
-      await this.safeUpdateCapabilityValue("onoff", isOn);
+      await this.safeUpdateCapabilityValue("onoff", this.isApplianceOn(props.applianceState));
       await this.safeUpdateCapabilityValue("LIGHT_onoff", props.cavityLight);
       await this.safeUpdateCapabilityValue("measure_doorState", this.translateUnderscore(props.doorState));
       await this.safeUpdateCapabilityValue("measure_connectionState", this.translateUnderscore(state.connectionState));     
@@ -88,7 +111,7 @@ class OvenDevice extends SharedDevice {
       await this.safeUpdateCapabilityValue("measure_cyclePhase", this.translateUnderscore(props.processPhase));
       // Not every oven reports these (e.g. no steam or food probe), leave them empty then
       await this.safeUpdateCapabilityValue("measure_preheatComplete", this.translateOptional(props.preheatComplete));
-      await this.safeUpdateCapabilityValue("measure_waterTankLevel", this.translateOptional(props.waterTankLevel));
+      await this.safeUpdateCapabilityValue("measure_waterTankLevel", this.translateOptional(props.waterTankLevel ?? props.waterTankEmpty));
       await this.safeUpdateCapabilityValue("measure_foodProbeState", this.translateOptional(props.foodProbeInsertionState));
       await this.updateMeasureAlerts(props);
 
@@ -97,6 +120,11 @@ class OvenDevice extends SharedDevice {
       this.log("Error updating device state: ", error);
     }
 
+  }
+
+  // Commands must see the same layout as updates, or a nested applianceState would read as off
+  protected async getCurrentReportedProps(): Promise<any> {
+    return this.getOvenProps(await super.getCurrentReportedProps());
   }
 
   /**
